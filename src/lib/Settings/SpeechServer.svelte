@@ -213,27 +213,25 @@
       data-testid="speech-key"
     />
   </label>
-  <div class="row">
+  <div class="action-row">
     <button
       type="button"
-      class="vx-btn vx-sm"
+      class="vx-btn vx-primary"
       onclick={testConnection}
       disabled={testing || !server.endpoint.trim()}
     >
-      <VxIcon name="refresh" size={13} /> Test connection
+      {#if testing}
+        <span class="vx-spinner" aria-hidden="true"></span> Testing…
+      {:else}
+        <VxIcon name="zap" size={14} /> Test connection
+      {/if}
     </button>
+    {#if result}
+      <span class="vx-pill" class:good={result.ok} class:bad={!result.ok} data-testid="speech-server-status">
+        {result.message}
+      </span>
+    {/if}
   </div>
-  {#if testing}
-    <div class="vx-banner cyan" data-testid="speech-server-status">
-      <span class="vx-spinner" aria-hidden="true"></span>
-      <span>Checking the server…</span>
-    </div>
-  {:else if result}
-    <div class="vx-banner" class:good={result.ok} class:bad={!result.ok} data-testid="speech-server-status">
-      <VxIcon name={result.ok ? "check" : "alert"} size={15} />
-      <span>{result.message}</span>
-    </div>
-  {/if}
 
   <label class="field" data-testid="speech-model">
     <span>Model</span>
@@ -259,10 +257,14 @@
   {:else if voicesNote}
     <p class="hint" data-testid="speech-voices-note">{voicesNote}</p>
   {/if}
-  {#if result?.ok && !voicesLoading}
-    <div class="row">
-      <button type="button" class="vx-btn vx-sm" onclick={refreshVoices}>
-        <VxIcon name="refresh" size={13} /> Refresh voices
+  {#if result?.ok}
+    <div class="action-row">
+      <button type="button" class="vx-btn" onclick={refreshVoices} disabled={voicesLoading}>
+        {#if voicesLoading}
+          <span class="vx-spinner" aria-hidden="true"></span> Refreshing…
+        {:else}
+          <VxIcon name="refresh" size={14} /> Refresh voices
+        {/if}
       </button>
     </div>
   {/if}
@@ -275,10 +277,15 @@
     width: 340px;
     max-width: 65%;
   }
-  .row {
+  .action-row {
     display: flex;
-    gap: 8px;
-    margin-top: 8px;
+    align-items: center;
+    gap: 10px;
+    margin: 8px 0;
     flex-wrap: wrap;
+  }
+  /* Some messages are a whole sentence. */
+  .action-row .vx-pill {
+    white-space: normal;
   }
 </style>
