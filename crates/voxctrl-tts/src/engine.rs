@@ -180,6 +180,50 @@ fn load_selected_engine(
 
 // ── TTS engine worker ─────────────────────────────────────────────────────────
 
+/// Speech being fetched from a server, on a thread of its own. `None` inside
+/// when it was stopped before it arrived.
+type ServerFetch = std::thread::JoinHandle<Result<Option<Vec<u8>>>>;
+
+/// How many sentences after the one playing are asked for ahead of time. They
+/// are asked for one after the other, so a server never gets two at once.
+const FETCH_AHEAD: usize = 2;
+
+/// Commands taken off the queue while something was playing, to see what is
+/// said next, and the speech already being fetched for them.
+#[derive(Default)]
+struct Upcoming(std::collections::VecDeque<(TtsCommand, Option<ServerFetch>)>);
+
+impl Upcoming {
+    /// Take in what has been queued since, and start fetching the next
+    /// sentence unless one is still on its way. Looks no further than a change
+    /// of settings, which decides how what follows it is spoken.
+    fn fetch_next(
+        &mut self,
+        rx: &Receiver<TtsCommand>,
+        server: &crate::remote::ServerLink,
+        generation: &Arc<AtomicU32>,
+        spoken_text: &dyn Fn(&Utterance) -> String,
+    ) {
+        self.0.extend(rx.try_iter().map(|cmd| (cmd, None)));
+        for (cmd, fetch) in self.0.iter_mut().take(FETCH_AHEAD) {
+            let TtsCommand::Play { utterance, generation: wanted } = cmd else { return };
+            match fetch {
+                Some(under_way) if !under_way.is_finished() => return,
+                Some(_) => {}
+                None if utterance.source_label.as_deref() == Some("prewarm")
+                    || *wanted < generation.load(Ordering::SeqCst) =>
+                {
+                    return
+                }
+                None => {
+                    *fetch = start_server_fetch(server, spoken_text(utterance), generation, *wanted).ok();
+                    return;
+                }
+            }
+        }
+    }
+}
+
 pub struct TtsEngineWorker {
     /// The server the `Server` engine speaks through, as of startup.
     server: Option<crate::remote::ServerLink>,
@@ -274,6 +318,7 @@ impl TtsEngineWorker {
         // pays the reload cost twice. Read from `current_config` each time round
         // so an `UpdateConfig` takes effect on the next iteration.
         let mut last_used = Instant::now();
+        let mut upcoming = Upcoming::default();
 
         loop {
             let unload_when_idle = current_config.unloads_when_idle();
@@ -305,12 +350,15 @@ impl TtsEngineWorker {
                 IDLE_PARK
             };
 
-            let cmd = match self.rx.recv_timeout(wait) {
-                Ok(cmd) => cmd,
-                // Nothing arrived in the window — go round again so the unload
-                // branch above can run.
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => break,
+            let (cmd, fetched) = match upcoming.0.pop_front() {
+                Some(next) => next,
+                None => match self.rx.recv_timeout(wait) {
+                    Ok(cmd) => (cmd, None),
+                    // Nothing arrived in the window — go round again so the unload
+                    // branch above can run.
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                },
             };
 
             match cmd {
@@ -366,18 +414,7 @@ impl TtsEngineWorker {
                     });
 
                     if !is_prewarm {
-                        let mut snips = current_config.snippets.clone();
-                        // Guarantee explicit subword phonetic boundaries so Pocket-TTS
-                        // never omits the 'Con' syllable or slurs into 'crol'.
-                        snips.entry("VoxCtrl".to_string()).or_insert_with(|| "Voks Con-trol".to_string());
-                        snips.entry("voxctrl".to_string()).or_insert_with(|| "Voks Con-trol".to_string());
-                        snips.entry("Vox Control".to_string()).or_insert_with(|| "Voks Con-trol".to_string());
-                        snips.entry("vox control".to_string()).or_insert_with(|| "Voks Con-trol".to_string());
-
-                        utterance.text = expand_snippets(&utterance.text, &snips);
-                        if !self.custom_vocabulary.is_empty() {
-                            utterance.text = correct_custom_vocabulary(&utterance.text, &self.custom_vocabulary);
-                        }
+                        utterance.text = self.spoken_text(&current_config, &utterance.text);
                     }
 
                     let sink_res = init_audio(&mut audio_context);
@@ -454,6 +491,12 @@ impl TtsEngineWorker {
                                 &sink,
                                 &self.generation,
                                 generation,
+                                fetched,
+                                &mut |server| {
+                                    upcoming.fetch_next(&self.rx, server, &self.generation, &|u| {
+                                        self.spoken_text(&current_config, &u.text)
+                                    })
+                                },
                             ),
                             TtsEngine::KittenTts2 => speak_kitten_tts_2(
                                 &current_config,
@@ -477,6 +520,8 @@ impl TtsEngineWorker {
                                     &sink,
                                     &self.generation,
                                     generation,
+                                    None,
+                                    &mut |_| {},
                                 )
                             }
                             TtsEngine::Phonon => speak_phonon(
@@ -579,6 +624,24 @@ impl TtsEngineWorker {
         }
     }
 
+    /// `text` as it is to be pronounced: snippets expanded, names corrected.
+    fn spoken_text(&self, config: &TtsConfig, text: &str) -> String {
+        let mut snips = config.snippets.clone();
+        // Guarantee explicit subword phonetic boundaries so Pocket-TTS
+        // never omits the 'Con' syllable or slurs into 'crol'.
+        snips.entry("VoxCtrl".to_string()).or_insert_with(|| "Voks Con-trol".to_string());
+        snips.entry("voxctrl".to_string()).or_insert_with(|| "Voks Con-trol".to_string());
+        snips.entry("Vox Control".to_string()).or_insert_with(|| "Voks Con-trol".to_string());
+        snips.entry("vox control".to_string()).or_insert_with(|| "Voks Con-trol".to_string());
+
+        let text = expand_snippets(text, &snips);
+        if self.custom_vocabulary.is_empty() {
+            text
+        } else {
+            correct_custom_vocabulary(&text, &self.custom_vocabulary)
+        }
+    }
+
     fn speak_piper(
         &self,
         u: &Utterance,
@@ -671,7 +734,44 @@ fn sync_own_voices(server: &crate::remote::ServerLink, force: bool) -> Result<()
     Ok(())
 }
 
-/// The `Server` engine: the server synthesizes, this machine plays.
+/// Ask the server to speak `text`, without waiting for it. Given up as soon as
+/// `generation` is no longer the current one.
+fn start_server_fetch(
+    server: &crate::remote::ServerLink,
+    text: String,
+    generation_counter: &Arc<AtomicU32>,
+    generation: u32,
+) -> Result<ServerFetch> {
+    let server = server.clone();
+    let counter = generation_counter.clone();
+    std::thread::Builder::new()
+        .name("voxctrl-tts-fetch".into())
+        .spawn(move || {
+            // Stopped while the server is still working (the user started
+            // talking again, or pressed the stop key): give the request up at
+            // once, so the server can turn to what is said next.
+            let stopped = || counter.load(Ordering::SeqCst) != generation;
+            let custom = server.voice.as_deref().is_some_and(|v| v.starts_with(crate::remote::CUSTOM_VOICE_PREFIX));
+            if custom {
+                sync_own_voices(&server, false)?;
+            }
+            match crate::remote::fetch_speech_unless(&server, &text, &stopped) {
+                // The server no longer has the clip (its storage was cleared, or it
+                // is a different server at the same address): send it and try once more.
+                Err(e) if custom && e.to_string().contains("has not been uploaded") => {
+                    sync_own_voices(&server, true)?;
+                    crate::remote::fetch_speech_unless(&server, &text, &stopped)
+                }
+                other => other,
+            }
+        })
+        .context("Could not start the speech request")
+}
+
+/// The `Server` engine: the server synthesizes, this machine plays. `fetched`
+/// is the speech when it was asked for ahead of time, and `fetch_next` is
+/// called over and over while this one plays, to do that for what follows.
+#[allow(clippy::too_many_arguments)]
 fn speak_on_server(
     server: Option<&crate::remote::ServerLink>,
     u: &Utterance,
@@ -679,6 +779,8 @@ fn speak_on_server(
     sink: &rodio::Sink,
     generation_counter: &Arc<AtomicU32>,
     generation: u32,
+    fetched: Option<ServerFetch>,
+    fetch_next: &mut dyn FnMut(&crate::remote::ServerLink),
 ) -> Result<()> {
     // Nothing to warm up on this machine.
     if u.source_label.as_deref() == Some("prewarm") {
@@ -689,32 +791,31 @@ fn speak_on_server(
             "No server is set. Enter its address under Settings → Text-to-Speech, or under Engine → My own server."
         )
     })?;
-    let custom = server.voice.as_deref().is_some_and(|v| v.starts_with(crate::remote::CUSTOM_VOICE_PREFIX));
-    if custom {
-        sync_own_voices(server, false)?;
-    }
-    // Stopped while the server is still working (the user started talking
-    // again, or pressed the stop key): give the request up at once. Waiting
-    // it out would hold this thread, and everything queued behind it, for as
-    // long as the server takes.
-    let stopped = || generation_counter.load(Ordering::SeqCst) != generation;
-    let audio = match crate::remote::fetch_speech_unless(server, &u.text, &stopped) {
-        // The server no longer has the clip (its storage was cleared, or it
-        // is a different server at the same address): send it and try once more.
-        Err(e) if custom && e.to_string().contains("has not been uploaded") => {
-            sync_own_voices(server, true)?;
-            crate::remote::fetch_speech_unless(server, &u.text, &stopped)?
-        }
-        other => other?,
+    let fetch = match fetched {
+        Some(fetch) => fetch,
+        None => start_server_fetch(server, u.text.clone(), generation_counter, generation)?,
     };
+    let audio = fetch.join().map_err(|_| anyhow::anyhow!("The speech request stopped unexpectedly."))??;
     // `None`: stopped. Also checked after a reply, for a stop that landed
     // just as the audio arrived: `stop()` had nothing to stop then.
+    let stopped = || generation_counter.load(Ordering::SeqCst) != generation;
     let Some(audio) = audio.filter(|_| !stopped()) else {
         debug!("Gave up on server speech that was stopped before it arrived");
         return Ok(());
     };
-    crate::audiocpp::play_wav_bytes(sink, audio, on_playback_start)
+    crate::audiocpp::start_wav_bytes(sink, audio, on_playback_start)?;
+    while !sink.empty() {
+        fetch_next(server);
+        std::thread::sleep(PLAYBACK_CHECK);
+    }
+    sink.sleep_until_end();
+    Ok(())
 }
+
+/// How often playback of server speech is checked for its end, and the queue
+/// for something to fetch meanwhile. Short: it adds to the pause between
+/// sentences.
+const PLAYBACK_CHECK: Duration = Duration::from_millis(5);
 
 // ── Audio playback ────────────────────────────────────────────────────────────
 
@@ -749,6 +850,129 @@ mod tests {
     // Pocket-TTS's frame-by-frame streaming loop (which only checks the counter
     // between frames) kept appending new audio — and `Sink::append()` resets the
     // sink's `stopped` flag, so playback silently resumed after the "stop".
+
+    /// A server that takes `delay` to speak, and what it was asked to say, when.
+    fn slow_server(delay: Duration) -> (crate::remote::ServerLink, Arc<std::sync::Mutex<Vec<(String, Instant)>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (mut stream, log) = (stream.unwrap(), log.clone());
+                std::thread::spawn(move || {
+                    let (mut request, mut buf) = (Vec::new(), [0u8; 4096]);
+                    while !request.ends_with(b"}") {
+                        match stream.read(&mut buf) {
+                            Ok(n) if n > 0 => request.extend_from_slice(&buf[..n]),
+                            _ => return,
+                        }
+                    }
+                    let request = String::from_utf8_lossy(&request).to_string();
+                    let body: serde_json::Value =
+                        serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+                    log.lock().unwrap().push((body["input"].as_str().unwrap().to_string(), Instant::now()));
+                    std::thread::sleep(delay);
+                    // A tenth of a second at 8 kHz.
+                    let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+                    wav.extend_from_slice(&8000u32.to_le_bytes());
+                    wav.extend_from_slice(&16000u32.to_le_bytes());
+                    wav.extend_from_slice(b"\x02\0\x10\0data");
+                    wav.extend_from_slice(&1600u32.to_le_bytes());
+                    wav.resize(wav.len() + 1600, 0);
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", wav.len());
+                    let _ = stream.write_all(&wav);
+                });
+            }
+        });
+        (crate::remote::ServerLink { endpoint, ..Default::default() }, asked)
+    }
+
+    fn play(text: &str, generation: u32) -> TtsCommand {
+        TtsCommand::Play { utterance: Utterance { text: text.into(), voice: None, source_label: None }, generation }
+    }
+
+    /// Runs `fetch_next` as playback would, for `time`.
+    fn while_playing(up: &mut Upcoming, rx: &Receiver<TtsCommand>, server: &crate::remote::ServerLink, gen: &Arc<AtomicU32>, time: Duration) {
+        let end = Instant::now() + time;
+        while Instant::now() < end {
+            up.fetch_next(rx, server, gen, &|u| u.text.to_uppercase());
+            std::thread::sleep(PLAYBACK_CHECK);
+        }
+    }
+
+    #[test]
+    fn the_next_sentences_are_fetched_while_one_plays_one_at_a_time() {
+        let (server, asked) = slow_server(Duration::from_millis(150));
+        let (tx, rx) = bounded(32);
+        let gen = Arc::new(AtomicU32::new(3));
+        let mut up = Upcoming::default();
+        tx.send(play("two", 3)).unwrap();
+        while_playing(&mut up, &rx, &server, &gen, Duration::from_millis(40));
+        // Queued later, while the first is still on its way.
+        tx.send(play("three", 3)).unwrap();
+        tx.send(play("four", 3)).unwrap();
+        while_playing(&mut up, &rx, &server, &gen, Duration::from_millis(600));
+        let said: Vec<_> = asked.lock().unwrap().clone();
+        assert_eq!(said.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["TWO", "THREE"]);
+        assert!(said[1].1 - said[0].1 >= Duration::from_millis(150), "asked for two at once");
+        // In order, each with its own audio; the fourth waits its turn.
+        for (text, ready) in [("two", true), ("three", true), ("four", false)] {
+            let (cmd, fetch) = up.0.pop_front().unwrap();
+            assert!(matches!(cmd, TtsCommand::Play { utterance, .. } if utterance.text == text));
+            assert_eq!(fetch.is_some(), ready);
+            if let Some(fetch) = fetch {
+                assert!(fetch.join().unwrap().unwrap().is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_fetched_past_a_change_of_settings_or_after_a_stop() {
+        let (server, asked) = slow_server(Duration::from_millis(400));
+        let (tx, rx) = bounded(32);
+        let gen = Arc::new(AtomicU32::new(0));
+        let mut up = Upcoming::default();
+        tx.send(TtsCommand::SetServer(None)).unwrap();
+        tx.send(play("later", 0)).unwrap();
+        while_playing(&mut up, &rx, &server, &gen, Duration::from_millis(60));
+        assert!(asked.lock().unwrap().is_empty());
+        assert_eq!(up.0.len(), 2);
+
+        // Stopped: what is on its way is given up at once, and no more is asked for.
+        up.0.pop_front();
+        while_playing(&mut up, &rx, &server, &gen, Duration::from_millis(60));
+        tx.send(play("last", 0)).unwrap();
+        gen.fetch_add(1, Ordering::SeqCst);
+        let started = Instant::now();
+        assert!(up.0.pop_front().unwrap().1.unwrap().join().unwrap().unwrap().is_none());
+        assert!(started.elapsed() < Duration::from_millis(250));
+        while_playing(&mut up, &rx, &server, &gen, Duration::from_millis(60));
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn server_speech_plays_to_the_end_and_fetches_meanwhile() {
+        let (server, asked) = slow_server(Duration::from_millis(10));
+        let (sink, mut output) = rodio::Sink::new_idle();
+        // Stands in for the sound card: takes samples at about real speed.
+        let (done, stop) = bounded::<()>(1);
+        let card = std::thread::spawn(move || {
+            while stop.try_recv().is_err() {
+                output.by_ref().take(400).for_each(drop);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let u = Utterance { text: "one".into(), voice: None, source_label: None };
+        let gen = Arc::new(AtomicU32::new(0));
+        let mut calls = 0;
+        speak_on_server(Some(&server), &u, &None, &sink, &gen, 0, None, &mut |_| calls += 1).unwrap();
+        assert!(sink.empty() && calls > 0);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        done.send(()).unwrap();
+        card.join().unwrap();
+    }
 
     #[test]
     fn raw_audio_length_counts_16_bit_samples() {

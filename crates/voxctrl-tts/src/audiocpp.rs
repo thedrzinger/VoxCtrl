@@ -926,6 +926,18 @@ pub fn play_wav_bytes(
     bytes: Vec<u8>,
     on_start: &Option<crate::utterance::PlaybackStartCallback>,
 ) -> Result<()> {
+    start_wav_bytes(sink, bytes, on_start)?;
+    sink.sleep_until_end();
+    Ok(())
+}
+
+/// [`play_wav_bytes`] without waiting for the end.
+#[cfg(feature = "playback")]
+pub(crate) fn start_wav_bytes(
+    sink: &rodio::Sink,
+    bytes: Vec<u8>,
+    on_start: &Option<crate::utterance::PlaybackStartCallback>,
+) -> Result<()> {
     use rodio::Source;
     let decoder = rodio::Decoder::new(std::io::Cursor::new(bytes)).context("decode audio.cpp response")?;
     let (channels, sample_rate) = (decoder.channels(), decoder.sample_rate());
@@ -936,7 +948,6 @@ pub fn play_wav_bytes(
     }
     samples.drain(..start);
     sink.append(rodio::buffer::SamplesBuffer::new(channels, sample_rate, samples));
-    sink.sleep_until_end();
     Ok(())
 }
 
