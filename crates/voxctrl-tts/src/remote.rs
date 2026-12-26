@@ -1,15 +1,15 @@
 //! The client side of text-to-speech on a VoxCtrl server: send the text, get a
 //! WAV back to play here.
 //!
-//! The endpoint (`/v1/audio/speech`) has the shape of OpenAI's, but which
-//! engine and voice speak is the server's setting, not the request's.
+//! The endpoint (`/v1/audio/speech`) has the shape of OpenAI's, so any server
+//! with that one can speak too; see [`crate::speech_server`] for those.
 
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 
 /// Where the server is and the key it wants: the Remote Speech Engine's
-/// address and key, since it is the same server.
+/// address and key, or those of a separate speaking server.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ServerLink {
     pub endpoint: String,
@@ -42,7 +42,9 @@ const SPEECH_TIMEOUT: Duration = Duration::from_secs(120);
 /// The `/v1/audio/speech` URL for a speech endpoint, however it was entered.
 pub fn speech_url(endpoint: &str) -> String {
     let trimmed = endpoint.trim().trim_end_matches('/');
-    if let Some(base) = trimmed.strip_suffix("/audio/transcriptions") {
+    if trimmed.ends_with("/audio/speech") {
+        trimmed.to_string()
+    } else if let Some(base) = trimmed.strip_suffix("/audio/transcriptions") {
         format!("{base}/audio/speech")
     } else if trimmed.ends_with("/v1") {
         format!("{trimmed}/audio/speech")
@@ -59,12 +61,18 @@ fn with_key(req: reqwest::blocking::RequestBuilder, api_key: Option<&str>) -> re
 }
 
 /// The key, and the client id when there is one.
-fn signed(req: reqwest::blocking::RequestBuilder, link: &ServerLink) -> reqwest::blocking::RequestBuilder {
+pub(crate) fn signed(req: reqwest::blocking::RequestBuilder, link: &ServerLink) -> reqwest::blocking::RequestBuilder {
     let req = with_key(req, link.api_key.as_deref());
     match link.client_id.trim() {
         "" => req,
         id => req.header(CLIENT_HEADER, id),
     }
+}
+
+/// `/v1/<path>` for a speech endpoint, however it was entered.
+pub(crate) fn api_url(endpoint: &str, path: &str) -> String {
+    let speech = speech_url(endpoint);
+    format!("{}/{path}", speech.strip_suffix("/audio/speech").unwrap_or(&speech))
 }
 
 /// `/v1/voices` or `/v1/voices/<name>` for a speech endpoint.
@@ -79,12 +87,12 @@ fn voices_url(endpoint: &str, name: Option<&str>) -> String {
     }
 }
 
-fn error_message(body: &[u8]) -> Option<String> {
+pub(crate) fn error_message(body: &[u8]) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
     Some(value.get("error")?.get("message")?.as_str()?.to_string())
 }
 
-fn client(link: &ServerLink, timeout: Duration) -> Result<reqwest::blocking::Client> {
+pub(crate) fn blocking_client(link: &ServerLink, timeout: Duration) -> Result<reqwest::blocking::Client> {
     let builder = reqwest::blocking::Client::builder().connect_timeout(CONNECT_TIMEOUT).timeout(timeout);
     voxctrl_pairing::pin_blocking(builder, &link.endpoint, link.tls_fingerprint.as_deref())?
         .build()
@@ -187,16 +195,45 @@ fn finish_speech_reply(status: reqwest::StatusCode, body: &[u8]) -> Result<Vec<u
         return Err(match (status.as_u16(), error_message(body)) {
             (401 | 403, _) => anyhow!("The server rejected the API key (HTTP {}).", status.as_u16()),
             (404 | 405, _) => {
-                anyhow!("This server does not offer text-to-speech. It needs voxctrl-server 0.9.7 or newer.")
+                match error_message(body) {
+                    // Another maker's server saying what it does not have.
+                    Some(message) => anyhow!("The server could not speak (HTTP {}): {message}", status.as_u16()),
+                    None => anyhow!(
+                        "This server does not offer text-to-speech. Check the address; a VoxCtrl server needs \
+                         voxctrl-server 0.9.7 or newer."
+                    ),
+                }
             }
             (code, Some(message)) => anyhow!("The server could not speak (HTTP {code}): {message}"),
             (code, None) => anyhow!("The server could not speak (HTTP {code})."),
         });
     }
     if body.len() < 44 || &body[0..4] != b"RIFF" {
-        return Err(anyhow!("The server's reply was not audio."));
+        return Err(anyhow!("The server's reply was not WAV audio."));
     }
-    Ok(body.to_vec())
+    let mut wav = body.to_vec();
+    repair_wav_sizes(&mut wav);
+    Ok(wav)
+}
+
+/// Put the real lengths in a WAV's header. A server that streams writes the
+/// header before it knows them and leaves 0 or the largest number there, and a
+/// decoder then plays nothing or refuses the file.
+fn repair_wav_sizes(wav: &mut [u8]) {
+    let word = |wav: &[u8], at: usize| wav.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let mut at = 12;
+    while let Some(size) = word(wav, at + 4) {
+        let left = wav.len() - (at + 8);
+        if &wav[at..at + 4] == b"data" {
+            if size == 0 || size as usize > left {
+                let riff = (wav.len() - 8) as u32;
+                wav[at + 4..at + 8].copy_from_slice(&(left as u32).to_le_bytes());
+                wav[4..8].copy_from_slice(&riff.to_le_bytes());
+            }
+            return;
+        }
+        at += 8 + size as usize + (size as usize & 1);
+    }
 }
 
 /// One engine a server offers.
@@ -243,7 +280,7 @@ pub fn check_server_tts(link: &ServerLink) -> ServerTtsStatus {
     if link.endpoint.trim().is_empty() {
         return ServerTtsStatus::unavailable("No server address is set. Enter it under Engine → My own server.");
     }
-    let client = match client(link, Duration::from_secs(6)) {
+    let client = match blocking_client(link, Duration::from_secs(6)) {
         Ok(c) => c,
         Err(e) => return ServerTtsStatus::unavailable(format!("{e:#}")),
     };
@@ -406,7 +443,7 @@ fn upload_voice(http: &reqwest::blocking::Client, link: &ServerLink, voice: &Loc
 /// Blocking.
 pub fn sync_voices(link: &ServerLink, local: &[LocalVoice]) -> Result<VoiceSync> {
     anyhow::ensure!(!link.client_id.trim().is_empty(), "This computer has no client id to send voices under.");
-    let http = client(link, Duration::from_secs(60))?;
+    let http = blocking_client(link, Duration::from_secs(60))?;
     let on_server = server_voices(&http, link)?;
     let mut report = VoiceSync::default();
     for voice in local {
@@ -454,7 +491,7 @@ pub struct ServerVoiceSample {
 /// sample. A server from before voice isolation answers "not available".
 /// Blocking.
 pub fn voice_sample_status(link: &ServerLink) -> Result<ServerVoiceSample> {
-    let http = client(link, Duration::from_secs(10))?;
+    let http = blocking_client(link, Duration::from_secs(10))?;
     let response = signed(http.get(voice_sample_url(&link.endpoint)), link)
         .send()
         .context("Could not reach the server to check voice isolation")?;
@@ -475,7 +512,7 @@ pub fn voice_sample_status(link: &ServerLink) -> Result<ServerVoiceSample> {
 /// isolates this client's dictation. Blocking.
 pub fn put_voice_sample(link: &ServerLink, wav: Vec<u8>) -> Result<()> {
     anyhow::ensure!(!link.client_id.trim().is_empty(), "This computer has no client id to send a voice sample under.");
-    let http = client(link, Duration::from_secs(60))?;
+    let http = blocking_client(link, Duration::from_secs(60))?;
     let part = reqwest::blocking::multipart::Part::bytes(wav).file_name("voice-sample.wav").mime_str("audio/wav")?;
     let form = reqwest::blocking::multipart::Form::new().part("audio", part);
     let response = signed(http.put(voice_sample_url(&link.endpoint)), link)
@@ -494,7 +531,7 @@ pub fn put_voice_sample(link: &ServerLink, wav: Vec<u8>) -> Result<()> {
 /// isolating. A server without voice isolation has nothing to remove.
 /// Blocking.
 pub fn delete_voice_sample(link: &ServerLink) -> Result<()> {
-    let http = client(link, Duration::from_secs(10))?;
+    let http = blocking_client(link, Duration::from_secs(10))?;
     let response = signed(http.delete(voice_sample_url(&link.endpoint)), link)
         .send()
         .context("Could not reach the server to remove your voice sample")?;
@@ -560,6 +597,7 @@ mod tests {
             "http://box:8787/v1/",
             "http://box:8787",
             " http://box:8787/v1/audio/transcriptions ",
+            "http://box:8787/v1/audio/speech",
         ] {
             assert_eq!(speech_url(endpoint), "http://box:8787/v1/audio/speech", "{endpoint}");
         }
@@ -578,6 +616,27 @@ mod tests {
         assert!(!interpret_status(200, b"<html>").available);
         assert!(interpret_status(404, b"").message.contains("voxctrl-server"));
         assert!(interpret_status(401, b"").message.contains("API key"));
+    }
+
+    #[test]
+    fn a_streamed_wav_gets_its_real_lengths_and_a_good_one_is_left_alone() {
+        let wav = |riff: u32, data: u32| {
+            let mut w = b"RIFF".to_vec();
+            w.extend(riff.to_le_bytes());
+            w.extend(b"WAVEfmt ");
+            w.extend(16u32.to_le_bytes());
+            w.extend([1, 0, 1, 0, 0xc0, 0x5d, 0, 0, 0x80, 0xbb, 0, 0, 2, 0, 16, 0]);
+            w.extend(b"data");
+            w.extend(data.to_le_bytes());
+            w.extend([7; 10]);
+            w
+        };
+        let good = wav(46, 10);
+        for (riff, data) in [(46, 10), (u32::MAX, u32::MAX), (0, 0), (u32::MAX, 0x7fff_ffff)] {
+            assert_eq!(finish_speech_reply(reqwest::StatusCode::OK, &wav(riff, data)).unwrap(), good);
+        }
+        // Cut short inside the header: nothing to repair, and no panic.
+        repair_wav_sizes(&mut good[..20].to_vec());
     }
 
     #[test]

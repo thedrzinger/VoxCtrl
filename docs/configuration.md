@@ -393,7 +393,7 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | bool | `false` | Enable TTS subsystem. Turning it off stops the TTS worker straight away, so nothing (agent replies, MCP `speak_text`, Speak targets, response pipes) is spoken until it is on again |
-| `engine` | string | `"espeak"` | Synthesis engine: `"phonon"`, `"kitten_tts_2"`, `"reverb"`, `"qwen3_tts"`, `"breeze_tts_2"`, `"vox_cpm_2"`, `"piper"`, `"pocket_tts"`, `"inflect_micro"`, `"espeak"`, or `"server"`. `"server"` has the VoxCtrl server at `engine.remote_openai.endpoint` synthesize with its own engine and voice, and plays the result here; see [VoxCtrl server](./tts.md#voxctrl-server) |
+| `engine` | string | `"espeak"` | Synthesis engine: `"phonon"`, `"kitten_tts_2"`, `"reverb"`, `"qwen3_tts"`, `"breeze_tts_2"`, `"vox_cpm_2"`, `"piper"`, `"pocket_tts"`, `"inflect_micro"`, `"espeak"`, or `"server"`. `"server"` has the server at `engine.remote_openai.endpoint`, or the one in `speech_server`, synthesize, and plays the result here; see [Speech server](./tts.md#speech-server) |
 | `voice` | string | `"en-us-lessac-medium"` | Active Piper voice name (hyphen-delimited, e.g. `"en-us-ryan-high"`) |
 | `voice_dir` | string | `""` | Directory for Piper voice files; empty = `~/.local/share/voxctrl/piper-voices/`. Supports `~` expansion. |
 | `stop_key` | string[] | `["KEY_ESCAPE"]` | Keys that cancel current TTS playback |
@@ -410,6 +410,7 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | `audiocpp_server` | string | `""` | Path to an `audiocpp_server` binary used by every audio.cpp engine instead of the one VoxCtrl manages. Reverb-TTS needs one built with the `reverb` family; see [tts.md](tts.md#reverb-tts-neural-7-languages-voice-cloning). Empty = managed |
 | `server_engine` | string | `""` | With `engine: "server"`: which of the server's engines to speak with, by id (e.g. `"kitten_tts_2"`). Empty means the server's default |
 | `server_voice` | string | `""` | With `engine: "server"`: a voice of that engine, or `"custom:<name>"` for one of this computer's own voice clips, which is uploaded to the server. Empty means the engine's default on the server |
+| `speech_server` | object | | With `engine: "server"`: a separate server for speaking. `separate` (bool, `false`) turns it on; `endpoint`, `api_key`, `model` and `voice` describe it. An empty `model` or `voice` means the server's default. See [tts.md](tts.md#a-separate-speaking-server) |
 | `pocket_tts` | object | | Pocket-TTS engine sub-configuration (see below) |
 | `inflect_micro` | object | | Inflect-Micro-v2 engine sub-configuration (see below) |
 | `memory_mode` | string | `"always_loaded"` | `"always_loaded"` keeps the model resident for the session; `"on_demand"` loads it when it is needed and unloads it again after `idle_unload_secs` of no use. Affects the model-backed engines (Pocket-TTS, Breeze-TTS-2, VoxCPM2, Inflect-Micro-v2) — Piper and eSpeak hold no model between utterances. |

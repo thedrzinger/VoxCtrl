@@ -11,6 +11,7 @@
   import StopKeyRecorder from "./StopKeyRecorder.svelte";
   import VxIcon from "../ui/VxIcon.svelte";
   import AddOwnVoice from "./AddOwnVoice.svelte";
+  import SpeechServer from "./SpeechServer.svelte";
 
   let { cfg = $bindable() } = $props<{ cfg: AppConfig }>();
   function markDirty() {
@@ -234,7 +235,7 @@
       engineName = "eSpeak-NG";
       voice = null;
     } else if (cfg.tts.engine === "server") {
-      engineName = "your VoxCtrl server";
+      engineName = "your speech server";
       voice = null;
     }
     
@@ -515,7 +516,7 @@
     { value: "piper", label: "Piper (neural, high quality)" },
     { value: "inflect_micro", label: "Inflect Micro (neural, 38 MB)" },
     { value: "espeak", label: "eSpeak-NG (lightweight)" },
-    { value: "server", label: "VoxCtrl server (speaks on your speech server)" }
+    { value: "server", label: "Speech server (VoxCtrl or OpenAI-compatible)" }
   ];
 
   // ── VoxCtrl server ─────────────────────────────────────────────────────────
@@ -692,7 +693,21 @@
     }
   }
 
+  // Speaking on a server of its own (SpeechServer.svelte) instead of the one
+  // set under Engine. Hosted mode always speaks on the account's.
+  let ownSpeechServer = $state(!!cfg.tts.speech_server?.separate);
+  const separateSpeech = $derived(ownSpeechServer && !cfg.account?.hosted_mode);
+
+  function speechServerChanged() {
+    markDirty();
+    const separate = !!cfg.tts.speech_server?.separate;
+    if (separate === ownSpeechServer) return;
+    ownSpeechServer = separate;
+    if (!separate) checkServerTts();
+  }
+
   async function checkServerTts() {
+    if (separateSpeech) return;
     const remote = cfg.engine.remote_openai;
     serverTtsChecking = true;
     try {
@@ -1544,7 +1559,11 @@
   <!-- ── VoxCtrl server section ─────────────────────────────────────────── -->
   {#if cfg.tts.engine === "server"}
   <div class="field-group" data-testid="server-tts-panel">
-    <h3>{managed ? "Voice" : "VoxCtrl Server"}</h3>
+    <h3>{managed ? "Voice" : "Speech Server"}</h3>
+    {#if !managed}
+      <SpeechServer bind:cfg onchange={speechServerChanged} />
+    {/if}
+    {#if !separateSpeech}
     {#if managed}
     <p class="hint">
       Speech is made by the VoxCtrl service and played here. Pick one of its voices, or add a voice of your own
@@ -1665,6 +1684,7 @@
           </div>
         {/if}
       </div>
+    {/if}
     {/if}
   </div>
   {/if}

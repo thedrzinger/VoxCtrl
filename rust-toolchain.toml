@@ -1,0 +1,6 @@
+# The version the release workflow builds with. Cargo 1.100 and newer lay out
+# target/ differently, and tauri-build 2.6 then fails with "Is a directory"
+# when it copies the sidecars.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"

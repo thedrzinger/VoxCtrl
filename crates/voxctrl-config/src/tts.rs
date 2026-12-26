@@ -485,6 +485,21 @@ impl Default for InflectMicroConfig {
     }
 }
 
+/// A speaking server apart from the Remote Speech Engine: any server with
+/// OpenAI's `/v1/audio/speech`, a VoxCtrl server included.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SpeechServerConfig {
+    /// Speak through this server. Off = the Remote Speech Engine's.
+    pub separate: bool,
+    pub endpoint: String,
+    pub api_key: Option<String>,
+    /// The model to speak with. Empty = the server's default.
+    pub model: String,
+    /// The voice's name on that server. Empty = the model's default.
+    pub voice: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TtsConfig {
@@ -551,6 +566,10 @@ pub struct TtsConfig {
     /// server. Empty = the engine's default on the server.
     #[serde(default)]
     pub server_voice: String,
+    /// With the `server` engine: a server of its own for speaking, when it is
+    /// not the one that recognizes speech.
+    #[serde(default)]
+    pub speech_server: SpeechServerConfig,
     #[serde(default)]
     pub snippets: std::collections::HashMap<String, String>,
 }
@@ -585,6 +604,7 @@ impl Default for TtsConfig {
             audiocpp_server: String::new(),
             server_engine: String::new(),
             server_voice: String::new(),
+            speech_server: SpeechServerConfig::default(),
             snippets: {
                 let mut map = std::collections::HashMap::new();
                 map.insert("VoxCtrl".into(), "Voks Con-trol".into());

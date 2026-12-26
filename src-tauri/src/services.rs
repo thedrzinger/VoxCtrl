@@ -285,12 +285,25 @@ async fn apply_dbus_binding(state: &Arc<AppState>, binding_id: &str) {
 ///
 /// Every place that starts a worker goes through here, so none can start one
 /// that plays audio the rest of the app never hears about.
-/// The server the TTS `Server` engine speaks through: the Remote Speech
-/// Engine's address and key, whichever speech engine is selected. `None`
-/// until an address has been entered.
+/// The server the TTS `Server` engine speaks through: the separate speaking
+/// server when one is turned on, else the Remote Speech Engine's address and
+/// key, whichever speech engine is selected. `None` until an address has been
+/// entered. In hosted mode it is always the account's.
 pub fn tts_server_link(cfg: &voxctrl_config::AppConfig) -> Option<voxctrl_tts::remote::ServerLink> {
     let remote = &cfg.engine.remote_openai;
     let chosen = |value: &str| Some(value.trim().to_string()).filter(|v| !v.is_empty());
+    let own = &cfg.tts.speech_server;
+    if own.separate && !cfg.account.hosted_mode {
+        // No client id: it is only for voices uploaded to a VoxCtrl server,
+        // and anyone else's has no business telling computers apart by it.
+        return (!own.endpoint.trim().is_empty()).then(|| voxctrl_tts::remote::ServerLink {
+            endpoint: own.endpoint.clone(),
+            api_key: own.api_key.clone(),
+            engine: chosen(&own.model),
+            voice: chosen(&own.voice),
+            ..Default::default()
+        });
+    }
     (!remote.endpoint.trim().is_empty()).then(|| voxctrl_tts::remote::ServerLink {
         endpoint: remote.endpoint.clone(),
         api_key: remote.api_key.clone(),
@@ -550,5 +563,33 @@ pub fn auto_download_speech_model_if_needed(app: &tauri::App, cfg_data: &Arc<App
         if let Err(e) = crate::window::open_settings_window(&app.handle().clone()) {
             tracing::error!("Could not open Settings at startup: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod speech_link_tests {
+    use super::tts_server_link;
+
+    #[test]
+    fn speech_goes_to_the_separate_server_only_when_it_is_turned_on() {
+        let mut cfg = voxctrl_config::AppConfig::default();
+        cfg.engine.remote_openai.endpoint = "http://hear/v1".into();
+        cfg.engine.remote_openai.api_key = Some("hear-key".into());
+        cfg.tts.server_voice = "custom:Rick".into();
+        cfg.tts.speech_server.endpoint = "http://speak/v1".into();
+        cfg.tts.speech_server.voice = "butler".into();
+        assert_eq!(tts_server_link(&cfg).unwrap().endpoint, "http://hear/v1");
+
+        cfg.tts.speech_server.separate = true;
+        let link = tts_server_link(&cfg).unwrap();
+        assert_eq!((link.endpoint.as_str(), link.voice.as_deref()), ("http://speak/v1", Some("butler")));
+        // Nothing of the other server's goes along.
+        assert_eq!((link.api_key, link.engine, link.client_id.as_str()), (None, None, ""));
+
+        cfg.account.hosted_mode = true;
+        assert_eq!(tts_server_link(&cfg).unwrap().endpoint, "http://hear/v1");
+        cfg.account.hosted_mode = false;
+        cfg.tts.speech_server.endpoint = " ".into();
+        assert!(tts_server_link(&cfg).is_none());
     }
 }

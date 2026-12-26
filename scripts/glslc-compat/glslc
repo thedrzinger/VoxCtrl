@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# glslc for building whisper.cpp's Vulkan shaders with shaderc 2026.5 or newer.
+#
+# whisper-rs-sys 0.15's copy_to_quant.comp includes rte.glsl twice, which sets
+# the same rounding mode twice. Newer shaderc refuses that ("RoundingModeRTE
+# execution mode must not be specified multiple times"); the shader generator
+# hides the error and the app then fails to link on set_rows_*_rte. Newer ggml
+# dropped the first include, so on exactly that error this does the same and
+# tries again. Everything else goes to the real glslc untouched.
+# build_appimage.sh puts this directory first on PATH.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+real=""
+while IFS= read -r found; do
+    [ "$(dirname "$(readlink -f "$found")")" = "$here" ] || { real="$found"; break; }
+done < <(type -aP glslc)
+[ -n "$real" ] || { echo "glslc-compat: no glslc on PATH" >&2; exit 127; }
+
+err="$(mktemp)" || exit 1
+tmp=""
+trap 'rm -rf "$err" "$tmp"' EXIT
+"$real" "$@" 2>"$err"
+status=$?
+if [ "$status" -ne 0 ] && grep -q 'RoundingModeRTE execution mode must not be specified multiple times' "$err"; then
+    args=()
+    for arg in "$@"; do
+        if [[ "$arg" == *.comp && -f "$arg" ]]; then
+            tmp="$(mktemp -d)"
+            src_dir="$(dirname "$arg")"
+            grep -vxF '#include "rte.glsl"' "$arg" > "$tmp/$(basename "$arg")"
+            args+=("-I" "$src_dir" "$tmp/$(basename "$arg")")
+        else
+            args+=("$arg")
+        fi
+    done
+    if [ -n "$tmp" ]; then
+        "$real" "${args[@]}" 2>"$err"
+        status=$?
+        # A dependency file (-MF) must name the real source, not the copy.
+        for ((i = 1; i < $#; i++)); do
+            if [ "${!i}" = "-MF" ]; then
+                next=$((i + 1))
+                [ -f "${!next}" ] && sed -i "s|$tmp/|$src_dir/|g" "${!next}"
+            fi
+        done
+    fi
+fi
+cat "$err" >&2
+exit "$status"

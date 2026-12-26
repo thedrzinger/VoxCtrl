@@ -229,6 +229,33 @@ pub async fn check_server_tts(
     tokio::task::spawn_blocking(move || voxctrl_tts::remote::check_server_tts(&link)).await.map_err(|e| e.to_string())
 }
 
+/// "Test connection" for a separate speaking server: whether it answers, and
+/// the models it lists. Takes what is typed, which may not be saved yet.
+#[tauri::command]
+pub async fn check_speech_server(
+    endpoint: String,
+    api_key: Option<String>,
+) -> Result<voxctrl_tts::speech_server::SpeechServerCheck, String> {
+    let link = voxctrl_tts::remote::ServerLink { endpoint, api_key, ..Default::default() };
+    tokio::task::spawn_blocking(move || voxctrl_tts::speech_server::check_speech_server(&link))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The voices a separate speaking server has for `model`. Can take as long as
+/// the server needs to load that model.
+#[tauri::command]
+pub async fn list_speech_voices(
+    endpoint: String,
+    api_key: Option<String>,
+    model: String,
+) -> Result<voxctrl_tts::speech_server::SpeechVoices, String> {
+    let link = voxctrl_tts::remote::ServerLink { endpoint, api_key, ..Default::default() };
+    tokio::task::spawn_blocking(move || voxctrl_tts::speech_server::list_speech_voices(&link, &model))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// What the TTS tab needs to offer this computer's own voices on a server.
 #[derive(serde::Serialize)]
 pub struct ServerVoiceSync {

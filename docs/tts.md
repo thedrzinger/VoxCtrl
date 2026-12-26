@@ -72,9 +72,9 @@ two minutes is abandoned.
 
 ## Engines
 
-### VoxCtrl server
+### Speech server
 
-Set **Engine** to **VoxCtrl server** (`tts.engine = "server"`) to have a
+Set **Engine** to **Speech server** (`tts.engine = "server"`) to have a
 [VoxCtrl server](./server.md) do the speaking. The server synthesizes and sends
 the audio back; this computer only plays it, so it downloads and loads no TTS
 model.
@@ -98,6 +98,26 @@ model.
 
 Setting up the server side is covered in
 [Text-to-speech on the server](./server.md#text-to-speech-on-the-server).
+
+#### A separate speaking server
+
+By default the speech server is the one that recognizes speech. Turn off **Use
+the same server as speech recognition** to speak on another one
+(`tts.speech_server`). It can be any server with an OpenAI-style
+`POST /v1/audio/speech` that can answer in WAV, such as audio.cpp or
+Kokoro-FastAPI, or another VoxCtrl server.
+
+1. Enter the address (for example `http://my-server:8000/v1`) and, if the server
+   wants one, its API key.
+2. Press **Test connection**. The model picker fills from the server's
+   `/v1/models`, likely speech models first.
+3. Pick a voice. The list comes from `/v1/audio/voices` or `/v1/voices`. There is
+   no standard for this, so where a server has neither, type the voice's name.
+   A server that loads models on demand may load the model to answer.
+4. Press **Test TTS** to hear it.
+
+Voice clips on this computer are not uploaded to a separate server; it speaks
+with the voices it has.
 
 ### Phonon (Neural, In-Process, English)
 

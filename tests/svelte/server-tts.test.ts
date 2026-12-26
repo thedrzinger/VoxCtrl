@@ -77,7 +77,7 @@ describe("TTS tab: VoxCtrl server engine", () => {
   test("is offered as an engine", async () => {
     const { container } = render(TtsTab, { cfg: config("espeak") });
     await fireEvent.click(container.querySelector(".custom-select-trigger") as HTMLElement);
-    expect(await screen.findByText("VoxCtrl server (speaks on your speech server)")).toBeTruthy();
+    expect(await screen.findByText("Speech server (VoxCtrl or OpenAI-compatible)")).toBeTruthy();
     expect(screen.queryByTestId("server-tts-panel")).toBeNull();
   });
 
@@ -122,6 +122,35 @@ describe("TTS tab: VoxCtrl server engine", () => {
     render(TtsTab, { cfg: config("server") });
     await waitFor(() => expect(screen.getByTestId("server-tts-status").textContent).toContain("speaks with piper"));
     expect(screen.queryByTestId("server-voice-hint")).toBeNull();
+  });
+});
+
+describe("TTS tab: a separate speaking server", () => {
+  const separate = { separate: true, endpoint: "", api_key: null, model: "", voice: "" };
+
+  test("replaces the recognition server's pickers, which come back when it is turned off", async () => {
+    status = twoEngines as any;
+    const cfg = config("server");
+    cfg.tts.speech_server = separate;
+    render(TtsTab, { cfg });
+    expect(await screen.findByTestId("speech-endpoint")).toBeTruthy();
+    expect(calls.some((c) => c.cmd === "check_server_tts")).toBe(false);
+    expect(screen.queryByText("Check the server")).toBeNull();
+
+    await fireEvent.click(screen.getByTestId("same-server"));
+    expect(await screen.findByTestId("server-voice-hint")).toBeTruthy();
+    expect(screen.queryByTestId("speech-endpoint")).toBeNull();
+  });
+
+  test("is not offered in hosted mode, which speaks on the account's server", async () => {
+    const cfg = config("server");
+    cfg.tts.speech_server = { ...separate, endpoint: "http://box/v1" };
+    cfg.account = { hosted_mode: true };
+    render(TtsTab, { cfg });
+    await screen.findByTestId("server-tts-panel");
+    expect(screen.queryByTestId("same-server")).toBeNull();
+    await waitFor(() => expect(calls.some((c) => c.cmd === "check_server_tts")).toBe(true));
+    expect(calls.some((c) => c.cmd === "check_speech_server")).toBe(false);
   });
 });
 

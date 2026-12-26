@@ -685,7 +685,9 @@ fn speak_on_server(
         return Ok(());
     }
     let server = server.ok_or_else(|| {
-        anyhow::anyhow!("No server is set. Enter its address under Settings → Engine → My own server.")
+        anyhow::anyhow!(
+            "No server is set. Enter its address under Settings → Text-to-Speech, or under Engine → My own server."
+        )
     })?;
     let custom = server.voice.as_deref().is_some_and(|v| v.starts_with(crate::remote::CUSTOM_VOICE_PREFIX));
     if custom {

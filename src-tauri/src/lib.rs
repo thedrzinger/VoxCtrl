@@ -809,6 +809,8 @@ pub fn run() {
             agent_stop,
             agent_end,
             check_server_tts,
+            check_speech_server,
+            list_speech_voices,
             list_own_voices,
             sync_server_voices,
             get_available_monitors,

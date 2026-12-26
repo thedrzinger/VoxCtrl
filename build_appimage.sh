@@ -190,6 +190,8 @@ step "Compiling & Packaging Tauri Application"
 
 # Inject our root folder into PATH so Tauri's bundler uses our wrapper
 export PATH="$ROOT_DIR:$PATH"
+# Newer shaderc rejects one of whisper.cpp's shaders; see the script.
+export PATH="$ROOT_DIR/scripts/glslc-compat:$PATH"
 export QT_QPA_PLATFORM=offscreen
 export APPIMAGE_EXTRACT_AND_RUN=1
 export NO_STRIP=true

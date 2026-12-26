@@ -27,6 +27,12 @@ use voxctrl_update::{CheckOutcome, PendingUpdate, Progress, UpdateInfo};
 /// the one every release tag is compared against.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// This is a fork with no releases of its own yet. The releases checked for are
+/// the original project's, and installing one would replace the fork with it,
+/// so nothing is checked. To turn updates on, publish releases, point
+/// `voxctrl_update::release` at them, and set this to `true`.
+const FORK_HAS_RELEASES: bool = false;
+
 /// How long after launch the first automatic check runs. Startup is busy —
 /// the model is loading, the portal handshake is in flight — and a network
 /// round-trip has no business competing with what the user is waiting for.
@@ -82,6 +88,11 @@ pub async fn check(state: &Arc<AppState>) -> Result<UpdateCheckPayload, String> 
 
 /// Ask GitHub and remember what it said, without telling anyone.
 async fn fetch(state: &Arc<AppState>) -> Result<UpdateCheckPayload, String> {
+    if !FORK_HAS_RELEASES {
+        return Err("This is a modified build of VoxCtrl, which does not update itself: an update would replace it \
+                    with the original."
+            .to_string());
+    }
     let outcome = voxctrl_update::check(CURRENT_VERSION, is_gpu_build()).await.map_err(|e| e.to_string())?;
 
     match outcome {
@@ -127,6 +138,10 @@ fn is_busy(state: &AppState) -> bool {
 /// laptop on a train that cannot reach GitHub has nothing to apologise for.
 /// Failures go to the log, and a manual check reports them properly.
 pub fn spawn_automatic_checks(state: Arc<AppState>) {
+    if !FORK_HAS_RELEASES {
+        tracing::info!("Update checks are off: this is a modified build");
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         let kind = voxctrl_update::install::detect(is_gpu_build());
         if !kind.checks_automatically() {
@@ -292,7 +307,7 @@ pub async fn install_update(app: tauri::AppHandle, state: State<'_, Arc<AppState
 /// can say so instead of offering a switch that does nothing.
 #[tauri::command]
 pub fn automatic_update_checks_supported() -> bool {
-    voxctrl_update::install::detect(is_gpu_build()).checks_automatically()
+    FORK_HAS_RELEASES && voxctrl_update::install::detect(is_gpu_build()).checks_automatically()
 }
 
 /// Stop raising this particular version in automatic checks. A newer one is

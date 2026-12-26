@@ -44,6 +44,7 @@ mod pocket;
 pub mod qwen3;
 pub mod remote;
 pub mod reverb;
+pub mod speech_server;
 pub mod synth;
 mod utterance;
 pub mod voxcpm;

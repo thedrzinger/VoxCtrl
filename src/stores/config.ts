@@ -341,6 +341,15 @@ export interface TtsConfig {
    * one of this computer's own clips. "" = the engine's default on the server.
    */
   server_voice?: string;
+  /** With the "server" engine: a separate server for speaking. */
+  speech_server?: {
+    /** Off = speak on the server that recognizes speech. */
+    separate: boolean;
+    endpoint: string;
+    api_key: string | null;
+    model: string;
+    voice: string;
+  };
   voice: string;
   voice_dir: string;
   stop_key: string[];
