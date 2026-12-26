@@ -106,6 +106,31 @@
     }
   }
 
+  // Some servers list the voices along with the models, so both are asked again.
+  async function refreshVoices() {
+    const mine = ++asked;
+    voicesNote = "";
+    voicesLoading = true;
+    try {
+      const check = await invoke<{ ok: boolean; message: string; models: SpeechModel[] }>("check_speech_server", {
+        endpoint: server.endpoint,
+        apiKey: server.api_key || null,
+      });
+      if (mine !== asked) return;
+      if (!check.ok) {
+        voicesNote = check.message;
+        return;
+      }
+      models = check.models ?? [];
+    } catch (e) {
+      if (mine === asked) voicesNote = String(e);
+      return;
+    } finally {
+      if (mine === asked) voicesLoading = false;
+    }
+    await loadVoices();
+  }
+
   async function modelChosen() {
     asked++;
     voicesLoading = false;
@@ -226,7 +251,7 @@
   {/if}
   {#if result?.ok && !voicesLoading}
     <div class="row">
-      <button type="button" class="vx-btn vx-sm" onclick={loadVoices}>
+      <button type="button" class="vx-btn vx-sm" onclick={refreshVoices}>
         <VxIcon name="refresh" size={13} /> Refresh voices
       </button>
     </div>

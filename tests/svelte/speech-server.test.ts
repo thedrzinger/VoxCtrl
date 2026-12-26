@@ -73,7 +73,28 @@ describe("A separate speaking server", () => {
     expect(cfg.tts.speech_server).toMatchObject({ model: "big-chat", voice: "" });
     expect(calls).toEqual([]);
     await fireEvent.click(screen.getByText("Refresh voices"));
-    expect(calls[0].args.model).toBe("big-chat");
+    await waitFor(() => expect(calls.find((c) => c.cmd === "list_speech_voices")?.args.model).toBe("big-chat"));
+  });
+
+  test("Refresh voices shows a voice added since, when the server lists voices with its models", async () => {
+    check = { ok: true, message: "Connected.", models: [model("qwen3-tts", true, ["butler"])] };
+    const { cfg, trigger } = open({ ...separate, endpoint: "http://box/v1", model: "qwen3-tts", voice: "butler" });
+    await waitFor(() => expect(trigger("speech-voice")).toBeTruthy());
+    check = { ok: true, message: "Connected.", models: [model("qwen3-tts", true, ["butler", "sarah"])] };
+    await fireEvent.click(screen.getByText("Refresh voices"));
+    await waitFor(() => expect(screen.queryByTestId("speech-voices-note")).toBeNull());
+    await fireEvent.click(trigger("speech-voice"));
+    expect(await screen.findByText("sarah")).toBeTruthy();
+    expect(cfg.tts.speech_server.voice).toBe("butler");
+  });
+
+  test("a failed refresh says why and keeps the voices already listed", async () => {
+    const { trigger } = open({ ...separate, endpoint: "http://box/v1", model: "qwen3-tts", voice: "butler" });
+    await waitFor(() => expect(trigger("speech-voice")).toBeTruthy());
+    check = { ok: false, message: "Could not connect to the server.", models: [] };
+    await fireEvent.click(screen.getByText("Refresh voices"));
+    await waitFor(() => expect(screen.getByTestId("speech-voices-note").textContent).toContain("Could not connect"));
+    expect(trigger("speech-voice").textContent).toContain("butler");
   });
 
   test("names can be typed where the server lists nothing", async () => {
