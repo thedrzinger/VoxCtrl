@@ -1,5 +1,12 @@
 # VoxCtrl
 
+> **This is a fork of [JRufer/VoxCtrl](https://github.com/JRufer/VoxCtrl)** that lets text-to-speech use a different server from speech recognition.
+>
+> - **Set it up:** in **Settings → Text-to-Speech**, set the engine to **Speech server** and turn off **Use the same server as speech recognition**. Enter the address, press **Test connection**, then pick a model and voice. It is made for servers with an OpenAI-style `/v1/audio/speech`. [More details](docs/tts.md#a-separate-speaking-server)
+> - **Get it:** there is no download yet, so [build it from source](#2-standalone-portable-appimage-recommended) on the `separate-speech-server` branch. Only Linux has been tried. The download, package and install links below give you the original VoxCtrl, without this feature.
+> - **Updates:** update checks are off, because an update would replace this version with the original.
+> - **Problems with this feature:** please don't report them to the original project.
+
 <p align="center">
   <img src="assets/voxctrl-say-hello-to-vox.webp" alt="Vox, the VoxCtrl mascot, adds a to-do and laughs at a joke from Hermes" width="800">
 </p>
