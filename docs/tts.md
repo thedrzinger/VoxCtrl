@@ -706,7 +706,7 @@ The `stop_key` config field lists keys that interrupt current TTS playback when 
 
 Sending `None` through the TTS engine channel (via `TtsEngineHandle::stop()`) clears the current utterance.
 
-**The stop key stops an agent reply too.** An agent reply is spoken a sentence at a time as it streams in, so stopping the current utterance alone would let the next sentence start straight away. The stop key (and the `stop_tts` command behind the stop buttons) goes through `agent::interrupt`, which also silences the rest of the current reply; the reply stays on the overlay, and the next turn is spoken as usual. This works inside a hands-free conversation as well.
+**The stop key stops an agent reply too.** An agent reply is spoken a sentence at a time as it streams in, so stopping the current utterance alone would let the next sentence start straight away. The stop key (and the `stop_tts` command behind the stop buttons) goes through `agent::interrupt`, which also silences the rest of the current reply; the next turn is spoken as usual. The stop key also takes the reply off the overlay and closes its reply window (a question waiting for a yes or no stays); with the stop buttons it stays. This works inside a hands-free conversation as well.
 
 **Starting dictation also stops playback.** Every path that begins capture — the hotkey gesture, the settings window, the D-Bus service behind a native desktop shortcut, and MCP voice capture — goes through `AppState::begin_recording`, which interrupts the current response first. Talking over a spoken reply means interrupting it, and recording while the speakers are still going would feed VoxCtrl's own voice back into the microphone.
 

@@ -114,6 +114,8 @@ struct Inner {
     /// The turn whose reply the person talked over: nothing more of it is
     /// spoken (`interrupt`).
     silenced_turn: Option<u64>,
+    /// The turn whose card was closed with the stop key. See [`close_card`].
+    closed_turn: Option<u64>,
 }
 
 #[derive(Default)]
@@ -154,7 +156,17 @@ impl AgentService {
     }
 
     fn set_card(&self, card: Option<AgentCard>) {
-        self.lock().card = card.clone();
+        let card = {
+            let mut inner = self.lock();
+            // Closed for the rest of the turn, but a question or a problem
+            // still has to be seen.
+            let closed = inner.closed_turn == Some(inner.turn);
+            let card = card.filter(|c| {
+                !closed || !matches!(c.phase, "sent" | "working" | "replying" | "reply" | "done" | "typing")
+            });
+            inner.card = card.clone();
+            card
+        };
         if let Some(app) = crate::window::get_app_handle() {
             let _ = app.emit("agent-card", card);
         }
@@ -556,6 +568,22 @@ pub async fn interrupt(state: &AppState) {
         inner.silenced_turn = Some(inner.turn);
     }
     stop_speech(state).await;
+}
+
+/// Take the reply off the overlay, for the rest of its turn. The run goes on,
+/// and the reply is still added to History. The reply window closes with it:
+/// nobody could see that their next words would go to the agent.
+pub fn close_card(state: &AppState) {
+    {
+        let mut inner = state.agent.lock();
+        inner.closed_turn = Some(inner.turn);
+        inner.reply_open = false;
+        // A question waiting for a yes or no stays up.
+        if inner.approval.is_some() || inner.local_action.is_some() {
+            return;
+        }
+    }
+    state.agent.set_card(None);
 }
 
 /// Stop the reply being spoken; asked again, or with nothing being spoken,
@@ -1023,7 +1051,8 @@ async fn run_turn_once(
 /// After the reply has been spoken, keep the reply window open for the
 /// configured time, then take the card away (or leave it pinned).
 async fn reply_window(state: &AppState, cfg: &voxctrl_config::AgentConfig, name: &str, reply: &str, turn: u64) {
-    if !speech_finished(state, turn).await {
+    let closed = || state.agent.lock().closed_turn == Some(turn);
+    if !speech_finished(state, turn).await || closed() {
         return;
     }
     if cfg.reply_window_secs > 0 {
@@ -1036,6 +1065,10 @@ async fn reply_window(state: &AppState, cfg: &voxctrl_config::AgentConfig, name:
         while Instant::now() < deadline || state.is_recording() || state.is_processing() {
             tokio::time::sleep(Duration::from_millis(200)).await;
             if state.agent.turn() != turn {
+                return;
+            }
+            if closed() {
+                state.agent.lock().reply_open = false;
                 return;
             }
         }
@@ -1372,6 +1405,58 @@ mod tests {
         service.lock().reply_open = true;
         assert_eq!(service.intercept(&carl, false, "Write lunch is at noon.", &t, false), write("Lunch is at noon."));
         assert_eq!(service.intercept(&carl, false, "Write that down.", &t, false), Some(Action::TypeLast));
+    }
+
+    #[tokio::test]
+    async fn the_stop_key_takes_the_reply_away_for_the_rest_of_its_turn() {
+        let state = crate::tests::make_test_state();
+        let shown = || state.agent.card().map(|c| c.phase);
+        state.agent.lock().turn = 4;
+        state.agent.set_card(Some(card("replying", "Carl", "One.")));
+        // Talking over the reply, or a stop button, leaves it up.
+        interrupt(&state).await;
+        assert_eq!(shown(), Some("replying"));
+
+        state.agent.lock().reply_open = true;
+        close_card(&state);
+        assert_eq!(shown(), None);
+        // The next words are ordinary dictation again.
+        assert_eq!(state.agent.intercept(&named("Carl"), false, "and tomorrow", &notes(), false), None);
+        // What the turn still brings stays away, but not a question or a problem.
+        for phase in ["working", "replying", "reply", "done"] {
+            state.agent.set_card(Some(card(phase, "Carl", "One. Two.")));
+            assert_eq!(shown(), None, "{phase}");
+        }
+        for phase in ["approval", "error"] {
+            state.agent.set_card(Some(card(phase, "Carl", "?")));
+            assert_eq!(shown(), Some(phase));
+        }
+        // The next turn is shown as usual.
+        state.agent.lock().turn = 5;
+        state.agent.set_card(Some(card("replying", "Carl", "Three.")));
+        assert_eq!(shown(), Some("replying"));
+    }
+
+    #[tokio::test]
+    async fn no_reply_window_opens_after_the_stop_key() {
+        let state = crate::tests::make_test_state();
+        let cfg = voxctrl_config::AgentConfig { reply_window_secs: 5, keep_card_pinned: true, ..on() };
+        close_card(&state);
+        reply_window(&state, &cfg, "Carl", "One.", 0).await;
+        assert!(!state.agent.lock().reply_open && !state.agent.card_active());
+
+        // Pressed while the window is open: it closes at once.
+        state.agent.lock().turn = 1;
+        let started = Instant::now();
+        let press = async {
+            while !state.agent.lock().reply_open {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            close_card(&state);
+        };
+        tokio::join!(reply_window(&state, &cfg, "Carl", "One.", 1), press);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(!state.agent.lock().reply_open && !state.agent.card_active());
     }
 
     #[test]
