@@ -29,6 +29,8 @@
   let voicesNote = $state("");
   // Answers to a question asked before the address or model changed are dropped.
   let asked = 0;
+  // Another address was entered, so the model and voice may be the old server's.
+  let moved = false;
 
   function save() {
     cfg.tts.speech_server = { ...server, api_key: server.api_key || null };
@@ -42,6 +44,7 @@
 
   function addressChanged() {
     asked++;
+    moved = true;
     testing = voicesLoading = false;
     result = null;
     models = [];
@@ -64,6 +67,13 @@
       if (mine !== asked) return;
       result = check;
       models = check.models ?? [];
+      if (moved && check.ok) {
+        moved = false;
+        if (models.length && !models.some((m) => m.id === server.model)) {
+          server.model = server.voice = "";
+          save();
+        }
+      }
       // Only when there is nothing to choose between.
       const speech = models.filter((m) => m.likely_speech);
       if (!server.model && speech.length === 1) {

@@ -193,6 +193,8 @@ pub fn fetch_speech_unless(
 fn finish_speech_reply(status: reqwest::StatusCode, body: &[u8]) -> Result<Vec<u8>> {
     if !status.is_success() {
         return Err(match (status.as_u16(), error_message(body)) {
+            // Refused for a reason of its own, which need not be the key.
+            (403, Some(message)) => anyhow!("The server refused (HTTP 403): {message}"),
             (401 | 403, _) => anyhow!("The server rejected the API key (HTTP {}).", status.as_u16()),
             (404 | 405, _) => {
                 match error_message(body) {
@@ -712,5 +714,16 @@ mod tests {
         let link = ServerLink { endpoint: "http://127.0.0.1:1/v1".into(), ..Default::default() };
         assert!(fetch_speech(&link, "hi").unwrap_err().to_string().contains("Could not reach the server"));
         assert_eq!(check_server_tts(&link).message, "Could not connect to the server.");
+    }
+
+    #[test]
+    fn a_refusal_says_the_servers_reason_when_it_gives_one() {
+        let say = |code, body: &str| {
+            finish_speech_reply(reqwest::StatusCode::from_u16(code).unwrap(), body.as_bytes()).unwrap_err().to_string()
+        };
+        let reason = r#"{"error": {"message": "not on the list"}}"#;
+        assert_eq!(say(403, reason), "The server refused (HTTP 403): not on the list");
+        assert_eq!(say(403, ""), "The server rejected the API key (HTTP 403).");
+        assert_eq!(say(401, reason), "The server rejected the API key (HTTP 401).");
     }
 }

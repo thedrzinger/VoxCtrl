@@ -109,6 +109,18 @@ describe("A separate speaking server", () => {
     expect(cfg.tts.speech_server).toMatchObject({ model: "tts-1", voice: "nova" });
   });
 
+  test("a new address does not keep the old server's model and voice", async () => {
+    const { cfg, trigger } = open({ ...separate, endpoint: "http://old/v1", model: "qwen3-tts", voice: "butler" });
+    await waitFor(() => expect(trigger("speech-voice")).toBeTruthy());
+    check = { ok: true, message: "Connected.", models: [model("kokoro", true)] };
+    voices = { voices: ["af_sky"], message: "" };
+    await fireEvent.input(screen.getByTestId("speech-endpoint"), { target: { value: "http://new/v1" } });
+    await fireEvent.change(screen.getByTestId("speech-endpoint"));
+    await fireEvent.click(screen.getByText("Test connection"));
+    await waitFor(() => expect(trigger("speech-voice")).toBeTruthy());
+    expect(cfg.tts.speech_server).toMatchObject({ endpoint: "http://new/v1", model: "kokoro", voice: "" });
+  });
+
   test("a failed connection is shown and keeps the saved choices", async () => {
     check = { ok: false, message: "Could not connect to the server.", models: [] };
     const { cfg, box } = open({ ...separate, endpoint: "http://box/v1", model: "m", voice: "v" });
