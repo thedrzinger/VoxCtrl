@@ -6,8 +6,6 @@
 > - **No gaps between sentences:** with a speech server, the next sentence is prepared while the current one plays.
 > - **A stop key that clears the screen:** the key that stops speech can also close the agent's reply on the overlay. Set it under **Settings → Text-to-Speech → Playback**.
 > - **Get it:** there is no download yet, so [build it from source](#2-standalone-portable-appimage-recommended) on the `separate-speech-server` branch. Only Linux has been tried. The download, package and install links below give you the original VoxCtrl, without these changes.
-> - **Updates:** update checks are off, because an update would replace this version with the original.
-> - **Problems with these changes:** please don't report them to the original project.
 
 <p align="center">
   <img src="assets/voxctrl-say-hello-to-vox.webp" alt="Vox, the VoxCtrl mascot, adds a to-do and laughs at a joke from Hermes" width="800">
