@@ -1270,6 +1270,7 @@ interface TtsConfig {
   voice: string;
   voice_dir: string;
   stop_key: string[];       // singular field name, plural value
+  stop_key_closes_overlay: boolean;
   response_overlay: boolean;
   speed: number;            // not used by pocket_tts
   volume: number;           // playback volume, 0.0 – 1.5; 1.0 = normal

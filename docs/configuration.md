@@ -122,6 +122,7 @@ Full schema with defaults:
     "voice": "en-us-lessac-medium",
     "voice_dir": "",
     "stop_key": ["KEY_ESCAPE"],
+    "stop_key_closes_overlay": true,
     "response_overlay": true,
     "speed": 1.0,
     "volume": 1.0,
@@ -397,6 +398,7 @@ text) and the **user prompt** (the message itself). The user prompt must contain
 | `voice` | string | `"en-us-lessac-medium"` | Active Piper voice name (hyphen-delimited, e.g. `"en-us-ryan-high"`) |
 | `voice_dir` | string | `""` | Directory for Piper voice files; empty = `~/.local/share/voxctrl/piper-voices/`. Supports `~` expansion. |
 | `stop_key` | string[] | `["KEY_ESCAPE"]` | Keys that cancel current TTS playback |
+| `stop_key_closes_overlay` | bool | `true` | The stop key also takes the AI agent's reply off the overlay and closes its reply window. A question waiting for a yes or no stays |
 | `response_overlay` | bool | `true` | Show overlay indicator while TTS is speaking |
 | `speed` | float | `1.0` | Speech synthesis speed multiplier (0.5 – 2.0); not used by Pocket-TTS, Kitten TTS 2, Reverb-TTS or Qwen3-TTS |
 | `volume` | float | `1.0` | Playback volume of spoken output (0.0 – 1.5): `0.0` is silent, `1.0` the engine's own level, above `1.0` louder (the loudest engines may clip). Works with every engine, including `"server"`, since it is applied where the audio plays. Saving a change also applies it to speech already playing |

@@ -857,6 +857,19 @@ fn a_recording_is_limited_to_ten_minutes_unless_told_otherwise() {
     assert_eq!(unlimited.max_recording_samples(), None);
 }
 
+/// A config written before there was a choice has the stop key close the reply.
+#[test]
+fn the_stop_key_closes_the_overlay_unless_told_otherwise() {
+    let with = |extra: &str| {
+        tts_json(&format!(
+            r#"{{"enabled": true, "engine": "piper", "voice": "v", "stop_key": [], "response_overlay": true{extra}}}"#
+        ))
+        .stop_key_closes_overlay
+    };
+    assert!(with(""));
+    assert!(!with(r#", "stop_key_closes_overlay": false"#));
+}
+
 /// A config written before the volume setting existed plays at the normal
 /// level, and out-of-range values are held to what the player honours.
 #[test]

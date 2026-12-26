@@ -353,6 +353,8 @@ export interface TtsConfig {
   voice: string;
   voice_dir: string;
   stop_key: string[];
+  /** The stop key also takes the agent's reply off the overlay. */
+  stop_key_closes_overlay?: boolean;
   response_overlay: boolean;
   speed: number;
   /** Playback volume for spoken output: 0 silent, 1 normal, up to 1.5. */
@@ -490,6 +492,7 @@ const defaultConfig: AppConfig = {
     voice: "en-us-lessac-medium",
     voice_dir: "",
     stop_key: ["KEY_ESCAPE"],
+    stop_key_closes_overlay: true,
     response_overlay: true,
     speed: 1.0,
     volume: 1.0,

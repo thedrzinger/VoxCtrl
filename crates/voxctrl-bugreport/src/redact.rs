@@ -107,6 +107,7 @@ pub const CONFIG_HANDLING: &[(&str, Handling)] = &[
     ("tts.speech_server.voice", Voice),
     ("tts.voice_dir", Path),
     ("tts.stop_key", Safe),
+    ("tts.stop_key_closes_overlay", Safe),
     ("notes.shortcut", Safe),
     ("tts.hf_token", Secret),
     ("tts.snippets", FreeText),

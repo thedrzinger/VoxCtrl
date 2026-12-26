@@ -1203,7 +1203,9 @@ async fn run_gesture_loop(
                 // agent reply, whose later sentences are still to be queued.
                 tracing::info!("TTS stop key pressed: stopping playback");
                 crate::agent::interrupt(&state_for_gesture).await;
-                crate::agent::close_card(&state_for_gesture);
+                if state_for_gesture.config.lock().await.data.tts.stop_key_closes_overlay {
+                    crate::agent::close_card(&state_for_gesture);
+                }
             }
             continue;
         }

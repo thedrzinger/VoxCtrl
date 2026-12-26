@@ -512,6 +512,8 @@ pub struct TtsConfig {
     pub voice_dir: String,
     /// Key(s) that stop TTS playback, e.g. ["KEY_ESC"]
     pub stop_key: Vec<String>,
+    /// The stop key also takes the agent's reply off the overlay.
+    pub stop_key_closes_overlay: bool,
     pub response_overlay: bool,
     #[serde(default = "default_tts_speed")]
     pub speed: f32,
@@ -586,6 +588,7 @@ impl Default for TtsConfig {
             voice: "en-us-lessac-medium".into(),
             voice_dir: String::new(),
             stop_key: vec!["KEY_ESC".into()],
+            stop_key_closes_overlay: true,
             response_overlay: true,
             speed: 1.0,
             volume: 1.0,

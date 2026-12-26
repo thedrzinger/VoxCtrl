@@ -243,4 +243,14 @@ describe("TTS tab: choosing the server's engine and voice", () => {
     const { panel } = await open(cfg);
     expect(panel()[1].textContent).toContain("Gone (not available)");
   });
+
+  test("the stop key closes the overlay too, unless that is turned off", async () => {
+    const cfg = config("piper");
+    render(TtsTab, { cfg });
+    const box = (await screen.findByTestId("stop-key-closes-overlay")) as HTMLInputElement;
+    // On for settings saved before there was a choice.
+    expect(box.checked).toBe(true);
+    await fireEvent.click(box);
+    expect(cfg.tts.stop_key_closes_overlay).toBe(false);
+  });
 });

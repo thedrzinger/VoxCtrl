@@ -2782,6 +2782,19 @@
       <span class="vx-label">Stop Key Bind</span>
       <p class="hint">Press a key combo to immediately stop TTS playback — works even when this window is hidden.</p>
       <StopKeyRecorder bind:keys={cfg.tts.stop_key} onchange={markDirty} />
+      <label class="field">
+        <span>Remove overlay when stop key is pressed</span>
+        <input
+          type="checkbox"
+          checked={cfg.tts.stop_key_closes_overlay ?? true}
+          onchange={(e) => {
+            cfg.tts.stop_key_closes_overlay = e.currentTarget.checked;
+            markDirty();
+          }}
+          data-testid="stop-key-closes-overlay"
+        />
+      </label>
+      <p class="hint">Closes the AI agent's reply on screen. Questions waiting for a yes or no stay.</p>
     </div>
   </div>
 
